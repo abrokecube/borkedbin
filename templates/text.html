@@ -97,7 +97,7 @@
     <div class="top-bar-hover">
         <div class="top-bar">
             <div class="left">
-                <span class="button" id="wordwrap-toggle">[wrap: full]</span>
+                <span class="button" id="wordwrap-toggle">[wrap: off ]</span>
                 <span class="button" id="zoom-out">[-]</span>
                 <span class="button" id="zoom-in">[+]</span>
                 <span id="zoom-status" class="info">100%</span>
@@ -163,7 +163,7 @@
                 [WrapMode.COMFORTABLE]: '[wrap:comfy]',
                 [WrapMode.OFF]: '[wrap: off ]'
             };
-            var currentWrapMode = WrapMode.COMFORTABLE;
+            var currentWrapMode = WrapMode.OFF;
 
             const button = document.getElementById('wordwrap-toggle');
             const root = document.documentElement;
@@ -207,11 +207,11 @@
 
             try {
                 const storedWrap = localStorage.getItem('wordWrap');
-                let mode = storedWrap ? storedWrap : WrapMode.COMFORTABLE;
-                if (!WrapOrder.includes(mode)) mode = WrapMode.COMFORTABLE;
+                let mode = storedWrap ? storedWrap : WrapMode.OFF;
+                if (!WrapOrder.includes(mode)) mode = WrapMode.OFF;
                 setWrapMode(mode);
             } catch (e) {
-                setWrapMode(WrapMode.COMFORTABLE);
+                setWrapMode(WrapMode.OFF);
             }
 
             button.addEventListener('click', function () {
