@@ -159,9 +159,11 @@ html:has(.md-layout) {
     scroll-padding-top: calc(1.5rem + 12px);
 }
 
+/* Whole-pixel line height and padding keep every entry on a whole-pixel
+   offset, so the text renders crisply. */
 .md-toc {
     font-size: 0.85em;
-    line-height: 1.35;
+    line-height: 17px;
 }
 
 .md-toc .toc ul {
@@ -171,12 +173,12 @@ html:has(.md-layout) {
 }
 
 .md-toc .toc ul ul {
-    padding-left: 0.9rem;
+    padding-left: 14px;
 }
 
 .md-toc .toc a {
     display: block;
-    padding: 0.2rem 0.5rem;
+    padding: 3px 8px;
     overflow: hidden;
     color: var(--muted);
     text-decoration: none;
@@ -192,7 +194,7 @@ html:has(.md-layout) {
 
 .md-toc-title,
 .md-toc-inline > summary {
-    padding: 0 0.5rem 0.35rem;
+    padding: 0 8px 6px;
     color: var(--muted);
 }
 
@@ -213,34 +215,22 @@ html:has(.md-layout) {
 }
 
 .md-toc-inline[open] > summary {
-    padding-bottom: 0.35rem;
+    padding-bottom: 6px;
 }
 
 @media (min-width: 1100px) {
-    .md-layout {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 800px) minmax(0, 1fr);
-        column-gap: 24px;
-    }
-
-    .md-layout .markdown-content {
-        grid-column: 2;
-        width: auto;
-        margin: 0;
-    }
-
+    /* Fixed rather than sticky: a fixed panel is never re-positioned while
+       the page scrolls, so its text doesn't get re-snapped to different
+       device pixels each frame (visible as shimmer at fractional scaling).
+       It sits 24px left of the centred 800px content column. */
     .md-toc-side {
         display: block;
-        grid-column: 1;
-        grid-row: 1;
-        justify-self: end;
-        position: sticky;
+        position: fixed;
         top: calc(1.5rem + 12px);
-        align-self: start;
-        width: min(240px, 100%);
+        right: calc(50% + 400px + 24px);
+        width: min(240px, calc(50% - 400px - 24px - 12px));
         max-height: calc(100vh - 1.5rem - 24px);
         overflow-y: auto;
-        margin-top: calc(1.5rem + 12px);
     }
 
     .md-toc-inline {
