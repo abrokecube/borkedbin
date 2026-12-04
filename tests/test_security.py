@@ -11,6 +11,7 @@ from starlette.requests import Request
 
 import main_public
 from database import ApiKey, ContentItem
+from utils import StaticAssets
 
 
 class FakeSession:
@@ -169,6 +170,27 @@ class UploadSecurityTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).iterdir()), [])
 
 
+class StaticAssetTests(unittest.TestCase):
+    def test_asset_url_changes_when_file_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.css"
+            path.write_text("a{}", encoding="utf-8")
+            assets = StaticAssets({"/a.css": str(path)})
+            first = assets.url("/a.css")
+            self.assertRegex(first, r"^/a\.css\?v=[0-9a-f]{12}$")
+            self.assertEqual(first, assets.url("/a.css"))
+
+            path.write_text("a{color:red}", encoding="utf-8")
+            self.assertNotEqual(first, assets.url("/a.css"))
+
+    def test_static_pages_use_versioned_asset_urls(self):
+        html = main_public.assets.render_page("static/index.html")
+
+        self.assertIn(f'"{main_public.assets.url("/styles.css")}"', html)
+        self.assertIn(f'"{main_public.assets.url("/theme.css")}"', html)
+        self.assertNotIn('"/styles.css"', html)
+
+
 class RenderingSecurityTests(unittest.TestCase):
     def test_markdown_keeps_normal_formatting_but_disables_active_content(self):
         item = ContentItem(
@@ -214,8 +236,11 @@ class RenderingSecurityTests(unittest.TestCase):
         self.assertIn('<h2 id="details">Details</h2>', body)
         self.assertIn('class="md-toc md-toc-side"', body)
         self.assertIn('class="md-toc-bar"', body)
-        self.assertIn('<script src="/md_toc.js" defer></script>', body)
-        self.assertNotIn("md-toc-inline", body)
+        self.assertIn(
+            f'<script src="{main_public.assets.url("/md_toc.js")}" defer></script>',
+            body,
+        )
+        self.assertIn('class="md-toc md-toc-inline"', body)
         self.assertIn('<a href="#intro">Intro</a>', body)
         self.assertIn('<a href="#details">Details</a>', body)
         self.assertNotIn('href="#too-deep"', body)
@@ -244,7 +269,9 @@ class RenderingSecurityTests(unittest.TestCase):
         self.assertNotIn("&amp;amp;", body)
         self.assertNotIn(
             "<script",
-            body.lower().replace('<script src="/md_toc.js" defer>', ""),
+            body.replace(
+                f'<script src="{main_public.assets.url("/md_toc.js")}" defer>', ""
+            ).lower(),
         )
         self.assertNotIn("<b>", body)
 

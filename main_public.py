@@ -39,7 +39,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from database import ContentItem, ApiKey, init_db, get_session
 from dependencies import verify_api_key, check_upload_permission
-from utils import generate_unique_short_id, is_valid_url
+from utils import StaticAssets, generate_unique_short_id, is_valid_url
 from config import settings
 
 
@@ -330,15 +330,24 @@ def format_size(size: int) -> str:
     return f"{size_float:.1f} TB"
 
 
+assets = StaticAssets(
+    {
+        "/theme.css": "static/theme.css",
+        "/styles.css": "static/public_styles.css",
+        "/md_toc.js": "static/md_toc.js",
+    }
+)
+
 templates = Jinja2Templates(directory="templates")
 templates.env.filters["format_size"] = format_size
+templates.env.globals["asset"] = assets.url
 
 
 @app.exception_handler(404)
 async def custom_404_handler(request: Request, exc: StarletteHTTPException):
     if request.url.path.count("/") == 1:
-        return FileResponse(
-            "static/404.html",
+        return HTMLResponse(
+            assets.render_page("static/404.html"),
             status_code=404,
             headers={"Cache-Control": "public, max-age=3600"},
         )
@@ -650,15 +659,17 @@ async def add_file(
 
 @app.get("/", include_in_schema=False)
 async def index():
-    return FileResponse(
-        "static/index.html", headers={"Cache-Control": "public, max-age=3600"}
+    return HTMLResponse(
+        assets.render_page("static/index.html"),
+        headers={"Cache-Control": "public, max-age=3600"},
     )
 
 
 @app.get("/upload", include_in_schema=False)
 async def upload():
-    return FileResponse(
-        "static/upload.html", headers={"Cache-Control": "public, max-age=3600"}
+    return HTMLResponse(
+        assets.render_page("static/upload.html"),
+        headers={"Cache-Control": "public, max-age=3600"},
     )
 
 

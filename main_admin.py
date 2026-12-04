@@ -8,16 +8,24 @@ from sqlalchemy import desc
 from typing import List
 
 from database import ContentItem, ApiKey, get_session
-from utils import generate_unique_short_id
+from utils import StaticAssets, generate_unique_short_id
 from config import settings
 
 app = FastAPI(title="BorkedBin - Admin")
 
+assets = StaticAssets(
+    {
+        "/theme.css": "static/theme.css",
+        "/styles.css": "static/admin_styles.css",
+    }
+)
+
 templates = Jinja2Templates(directory="templates")
+templates.env.globals["asset"] = assets.url
 
 @app.exception_handler(404)
 async def custom_404_handler(request: Request, exc: StarletteHTTPException):
-    return FileResponse("static/404.html", status_code=404, headers={"Cache-Control": "public, max-age=3600"})
+    return HTMLResponse(assets.render_page("static/404.html"), status_code=404, headers={"Cache-Control": "public, max-age=3600"})
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def admin_dashboard(request: Request, session: Session = Depends(get_session)):
@@ -108,7 +116,7 @@ async def get_key_data(key_id: int, session: Session = Depends(get_session)):
 
 @app.get("/keys/{key_id}/edit", include_in_schema=False)
 async def edit_key_page(key_id: int):
-    return FileResponse("static/edit_key.html", headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
+    return HTMLResponse(assets.render_page("static/edit_key.html"), headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
 
 @app.post("/keys/{key_id}/edit")
 async def edit_key_post(

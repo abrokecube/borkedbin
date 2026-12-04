@@ -152,8 +152,8 @@ input[type="file"] {
     margin-top: 0;
 }
 
-/* Table of contents: a dropdown in the fixed top bar by default, a fixed
-   side panel on wide screens. */
+/* Table of contents: a collapsible block above the content plus a dropdown
+   in the fixed top bar by default, a fixed side panel on wide screens. */
 html:has(.md-layout) {
     scroll-behavior: smooth;
     scroll-padding-top: calc(1.5rem + 12px);
@@ -192,13 +192,30 @@ html:has(.md-layout) {
     background: var(--hover);
 }
 
-.md-toc-title {
+.md-toc-title,
+.md-toc-inline > summary {
     padding: 0 8px 6px;
     color: var(--muted);
 }
 
 .md-toc-side {
     display: none;
+}
+
+.md-toc-inline {
+    margin-bottom: 1.5rem;
+    padding: 0.4rem 0;
+    border: 1px solid var(--line);
+    background: var(--field-bg);
+}
+
+.md-toc-inline > summary {
+    padding-bottom: 0;
+    cursor: pointer;
+}
+
+.md-toc-inline[open] > summary {
+    padding-bottom: 6px;
 }
 
 /* The top bar is fixed, so the dropdown (positioned against it) stays in
@@ -227,7 +244,10 @@ html:has(.md-layout) {
     overflow-y: auto;
     overscroll-behavior: contain;
     border: 1px solid var(--line);
-    background: var(--field-bg);
+    /* The field tint is translucent, so layer it over the opaque page
+       background or the content behind shows through. */
+    background: linear-gradient(var(--field-bg), var(--field-bg)), var(--bg);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
     white-space: normal;
     box-sizing: border-box;
 }
@@ -247,8 +267,13 @@ html:has(.md-layout) {
         overflow-y: auto;
     }
 
-    .md-toc-bar {
+    .md-toc-bar,
+    .md-toc-inline {
         display: none;
+    }
+
+    .md-toc-inline + * {
+        margin-top: 0;
     }
 }
 

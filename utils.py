@@ -1,3 +1,4 @@
+import hashlib
 import secrets
 import string
 import os
@@ -49,6 +50,40 @@ def generate_unique_short_id(is_taken: Callable[[str], bool], length=8, max_atte
     raise RuntimeError(
         f"Could not generate a unique {length}-character ID in {max_attempts} attempts"
     )
+
+class StaticAssets:
+    """Cache-busting URLs for static files.
+
+    Maps each served URL (e.g. "/styles.css") to its file on disk and appends
+    "?v=<content hash>", so browsers fetch a file again as soon as it changes
+    instead of pairing fresh HTML with a stale cached copy. Hashes are cached
+    per file and recomputed only when its mtime or size changes.
+    """
+
+    def __init__(self, files: dict[str, str]):
+        self._files = files
+        self._cache: dict[str, tuple[tuple[int, int], str]] = {}
+
+    def url(self, url: str) -> str:
+        path = self._files[url]
+        stat = os.stat(path)
+        key = (stat.st_mtime_ns, stat.st_size)
+        cached = self._cache.get(url)
+        if cached is None or cached[0] != key:
+            with open(path, "rb") as f:
+                digest = hashlib.sha256(f.read()).hexdigest()[:12]
+            cached = (key, f"{url}?v={digest}")
+            self._cache[url] = cached
+        return cached[1]
+
+    def render_page(self, path: str) -> str:
+        """Read a static HTML page with its asset URLs versioned."""
+        with open(path, encoding="utf-8") as f:
+            html = f.read()
+        for url in self._files:
+            html = html.replace(f'"{url}"', f'"{self.url(url)}"')
+        return html
+
 
 def ensure_uploads_dir():
     """Ensure that the uploads directory exists."""
