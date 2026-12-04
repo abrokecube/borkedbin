@@ -152,6 +152,112 @@ input[type="file"] {
     margin-top: 0;
 }
 
+/* Table of contents: a collapsible block above the content by default,
+   a sticky side panel on wide screens. */
+html:has(.md-layout) {
+    scroll-behavior: smooth;
+    scroll-padding-top: calc(1.5rem + 12px);
+}
+
+.md-toc {
+    font-size: 0.85em;
+    line-height: 1.35;
+}
+
+.md-toc .toc ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.md-toc .toc ul ul {
+    padding-left: 0.9rem;
+}
+
+.md-toc .toc a {
+    display: block;
+    padding: 0.2rem 0.5rem;
+    overflow: hidden;
+    color: var(--muted);
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.md-toc .toc a:hover,
+.md-toc .toc a:focus-visible {
+    color: var(--text);
+    background: var(--hover);
+}
+
+.md-toc-title,
+.md-toc-inline > summary {
+    padding: 0 0.5rem 0.35rem;
+    color: var(--muted);
+}
+
+.md-toc-side {
+    display: none;
+}
+
+.md-toc-inline {
+    margin-bottom: 1.5rem;
+    padding: 0.4rem 0;
+    border: 1px solid var(--line);
+    background: var(--field-bg);
+}
+
+.md-toc-inline > summary {
+    padding-bottom: 0;
+    cursor: pointer;
+}
+
+.md-toc-inline[open] > summary {
+    padding-bottom: 0.35rem;
+}
+
+@media (min-width: 1100px) {
+    .md-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 800px) minmax(0, 1fr);
+        column-gap: 24px;
+    }
+
+    .md-layout .markdown-content {
+        grid-column: 2;
+        width: auto;
+        margin: 0;
+    }
+
+    .md-toc-side {
+        display: block;
+        grid-column: 1;
+        grid-row: 1;
+        justify-self: end;
+        position: sticky;
+        top: calc(1.5rem + 12px);
+        align-self: start;
+        width: min(240px, 100%);
+        max-height: calc(100vh - 1.5rem - 24px);
+        overflow-y: auto;
+        margin-top: calc(1.5rem + 12px);
+    }
+
+    .md-toc-inline {
+        display: none;
+    }
+
+    .md-toc-inline + * {
+        margin-top: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html:has(.md-layout) {
+        scroll-behavior: auto;
+    }
+}
+
 .markdown-content h1,
 .markdown-content h2,
 .markdown-content h3,

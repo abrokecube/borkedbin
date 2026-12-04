@@ -192,11 +192,26 @@ class _SafeMarkdownExtension(Extension):
         )
 
 
-def render_markdown(content: str) -> str:
-    return markdown.markdown(
-        content,
-        extensions=["fenced_code", "tables", _SafeMarkdownExtension()],
+def _count_toc_entries(tokens: list[dict]) -> int:
+    return sum(1 + _count_toc_entries(token["children"]) for token in tokens)
+
+
+def render_markdown(content: str) -> tuple[str, str]:
+    """Render markdown, returning (html, toc_html).
+
+    toc_html is empty when the document has fewer than two h1-h3 headings.
+    """
+    md = markdown.Markdown(
+        extensions=["fenced_code", "tables", "toc", _SafeMarkdownExtension()],
+        extension_configs={
+            # An empty marker stops a literal "[TOC]" in user content from
+            # being replaced; the TOC is rendered in the side panel instead.
+            "toc": {"marker": "", "toc_depth": "1-3", "permalink": False},
+        },
     )
+    html_content = md.convert(content)
+    toc_html = md.toc if _count_toc_entries(md.toc_tokens) >= 2 else ""
+    return html_content, toc_html
 
 
 def new_content_id(session: Session) -> str:
@@ -664,7 +679,7 @@ async def get_item(
 
         elif item.type == "markdown":
             content_size = len(item.content_text.encode("utf-8"))
-            html_content = render_markdown(item.content_text)
+            html_content, toc_html = render_markdown(item.content_text)
             markdown_headers = {
                 **cache_headers,
                 "Content-Security-Policy": (
@@ -678,6 +693,7 @@ async def get_item(
                 "markdown.html",
                 {
                     "html_content": html_content,
+                    "toc_html": toc_html,
                     "item": item,
                     "content_size": content_size,
                 },

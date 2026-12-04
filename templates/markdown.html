@@ -26,9 +26,25 @@
             </div>
         </div>
     </div>
+    {% if toc_html %}
+    <div class="md-layout">
+        <nav class="md-toc md-toc-side" aria-label="Contents">
+            <div class="md-toc-title">Contents</div>
+            {{ toc_html | safe }}
+        </nav>
+        <main class="markdown-content">
+            <details class="md-toc md-toc-inline">
+                <summary>Contents</summary>
+                {{ toc_html | safe }}
+            </details>
+            {{ html_content | safe }}
+        </main>
+    </div>
+    {% else %}
     <main class="markdown-content">
         {{ html_content | safe }}
     </main>
+    {% endif %}
 </body>
 
 </html>

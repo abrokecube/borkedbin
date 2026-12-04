@@ -196,6 +196,41 @@ class RenderingSecurityTests(unittest.TestCase):
         self.assertNotIn("javascript:", body.lower())
         self.assertIn("default-src 'none'", response.headers["content-security-policy"])
 
+    def _render_markdown_page(self, content_text):
+        item = ContentItem(id="markdown", type="markdown", content_text=content_text)
+        session = FakeSession()
+        session.items[item.id] = item
+        response = asyncio.run(
+            main_public.get_item(request_for("/markdown"), item.id, session)
+        )
+        return response.body.decode("utf-8")
+
+    def test_markdown_table_of_contents_links_to_headings(self):
+        body = self._render_markdown_page(
+            "# Intro\n\n## Details\n\n#### Too deep\n\n[TOC]\n"
+        )
+
+        self.assertIn('<h1 id="intro">Intro</h1>', body)
+        self.assertIn('<h2 id="details">Details</h2>', body)
+        self.assertIn('class="md-toc md-toc-side"', body)
+        self.assertIn('<a href="#intro">Intro</a>', body)
+        self.assertIn('<a href="#details">Details</a>', body)
+        self.assertNotIn('href="#too-deep"', body)
+        self.assertIn("<p>[TOC]</p>", body)
+
+    def test_markdown_table_of_contents_escapes_heading_html(self):
+        body = self._render_markdown_page(
+            "# One <img src=x onerror=alert(1)>\n\n# Two\n"
+        )
+
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;</a>", body)
+        self.assertNotIn("<img", body.lower())
+
+    def test_markdown_without_enough_headings_has_no_table_of_contents(self):
+        body = self._render_markdown_page("# Only heading\n\nText")
+
+        self.assertNotIn("md-toc", body)
+
     @staticmethod
     def _request_messages(path, chunks, headers):
         async def exercise():
