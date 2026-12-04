@@ -1,6 +1,7 @@
 import html
 import json
 import logging
+import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import tempfile
@@ -28,6 +29,7 @@ from fastapi.templating import Jinja2Templates
 import magic
 import markdown
 from markdown.extensions import Extension
+from markdown.inlinepatterns import ENTITY_RE
 from markdown.preprocessors import Preprocessor
 from markdown.treeprocessors import Treeprocessor
 from pydantic import BaseModel, Field
@@ -167,6 +169,9 @@ class _RememberGeneratedHtml(Preprocessor):
         return lines
 
 
+_MARKDOWN_ENTITY = re.compile(ENTITY_RE)
+
+
 class _SanitizeMarkdownTree(Treeprocessor):
     def run(self, root):
         for element in root.iter():
@@ -178,6 +183,10 @@ class _SanitizeMarkdownTree(Treeprocessor):
         generated_html_count = getattr(self.md, "generated_html_count", 0)
         for index in range(generated_html_count, len(self.md.htmlStash.rawHtmlBlocks)):
             raw_html = self.md.htmlStash.rawHtmlBlocks[index]
+            # Character entities (&amp;, &#169;, ...) are stashed the same way
+            # as raw HTML, but cannot carry markup, so keep them as written.
+            if isinstance(raw_html, str) and _MARKDOWN_ENTITY.fullmatch(raw_html):
+                continue
             self.md.htmlStash.rawHtmlBlocks[index] = html.escape(raw_html, quote=False)
         return root
 

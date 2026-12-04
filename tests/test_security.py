@@ -226,6 +226,22 @@ class RenderingSecurityTests(unittest.TestCase):
         self.assertIn("&lt;img src=x onerror=alert(1)&gt;</a>", body)
         self.assertNotIn("<img", body.lower())
 
+    def test_markdown_character_entities_are_not_double_escaped(self):
+        body = self._render_markdown_page(
+            "## Fish &amp; chips &copy;\n\n## Other\n\n"
+            "Tom &amp; Jerry &#169; &#xA9; & more\n\n"
+            "&lt;script&gt;alert(1)&lt;/script&gt; <b>&amp;</b>\n"
+        )
+
+        self.assertIn("Fish &amp; chips &copy;</h2>", body)
+        self.assertIn("Fish &amp; chips &copy;</a>", body)
+        self.assertIn("Tom &amp; Jerry &#169; &#xA9; &amp; more", body)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", body)
+        self.assertIn("&lt;b&gt;&amp;&lt;/b&gt;", body)
+        self.assertNotIn("&amp;amp;", body)
+        self.assertNotIn("<script", body.lower())
+        self.assertNotIn("<b>", body)
+
     def test_markdown_without_enough_headings_has_no_table_of_contents(self):
         body = self._render_markdown_page("# Only heading\n\nText")
 
