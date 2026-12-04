@@ -372,6 +372,15 @@ async def get_styles_css():
     )
 
 
+@app.get("/md_toc.js", include_in_schema=False)
+async def get_md_toc_js():
+    return FileResponse(
+        "static/md_toc.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
 @app.get("/theme.css", include_in_schema=False)
 async def get_theme_css():
     return FileResponse(
@@ -692,7 +701,7 @@ async def get_item(
             markdown_headers = {
                 **cache_headers,
                 "Content-Security-Policy": (
-                    "default-src 'none'; style-src 'self'; "
+                    "default-src 'none'; script-src 'self'; style-src 'self'; "
                     "img-src 'self' http: https:; base-uri 'none'; "
                     "form-action 'none'; frame-ancestors 'none'"
                 ),

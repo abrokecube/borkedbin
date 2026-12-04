@@ -152,8 +152,8 @@ input[type="file"] {
     margin-top: 0;
 }
 
-/* Table of contents: a collapsible block above the content by default,
-   a sticky side panel on wide screens. */
+/* Table of contents: a dropdown in the fixed top bar by default, a fixed
+   side panel on wide screens. */
 html:has(.md-layout) {
     scroll-behavior: smooth;
     scroll-padding-top: calc(1.5rem + 12px);
@@ -192,8 +192,7 @@ html:has(.md-layout) {
     background: var(--hover);
 }
 
-.md-toc-title,
-.md-toc-inline > summary {
+.md-toc-title {
     padding: 0 8px 6px;
     color: var(--muted);
 }
@@ -202,20 +201,35 @@ html:has(.md-layout) {
     display: none;
 }
 
-.md-toc-inline {
-    margin-bottom: 1.5rem;
+/* The top bar is fixed, so the dropdown (positioned against it) stays in
+   reach wherever the page is scrolled. Works without JS; md_toc.js only
+   adds closing on link tap, outside tap and Escape. */
+.md-toc-bar > summary {
+    display: inline;
+    list-style: none;
+}
+
+.md-toc-bar > summary::-webkit-details-marker {
+    display: none;
+}
+
+.md-toc-bar[open] > summary {
+    background: var(--hover);
+}
+
+.md-toc-dropdown {
+    position: absolute;
+    top: calc(100% + 1px);
+    right: 0;
+    width: min(320px, calc(100vw - 12px));
+    max-height: 70vh;
     padding: 0.4rem 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     border: 1px solid var(--line);
     background: var(--field-bg);
-}
-
-.md-toc-inline > summary {
-    padding-bottom: 0;
-    cursor: pointer;
-}
-
-.md-toc-inline[open] > summary {
-    padding-bottom: 6px;
+    white-space: normal;
+    box-sizing: border-box;
 }
 
 @media (min-width: 1100px) {
@@ -233,12 +247,8 @@ html:has(.md-layout) {
         overflow-y: auto;
     }
 
-    .md-toc-inline {
+    .md-toc-bar {
         display: none;
-    }
-
-    .md-toc-inline + * {
-        margin-top: 0;
     }
 }
 

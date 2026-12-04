@@ -213,6 +213,9 @@ class RenderingSecurityTests(unittest.TestCase):
         self.assertIn('<h1 id="intro">Intro</h1>', body)
         self.assertIn('<h2 id="details">Details</h2>', body)
         self.assertIn('class="md-toc md-toc-side"', body)
+        self.assertIn('class="md-toc-bar"', body)
+        self.assertIn('<script src="/md_toc.js" defer></script>', body)
+        self.assertNotIn("md-toc-inline", body)
         self.assertIn('<a href="#intro">Intro</a>', body)
         self.assertIn('<a href="#details">Details</a>', body)
         self.assertNotIn('href="#too-deep"', body)
@@ -239,13 +242,30 @@ class RenderingSecurityTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", body)
         self.assertIn("&lt;b&gt;&amp;&lt;/b&gt;", body)
         self.assertNotIn("&amp;amp;", body)
-        self.assertNotIn("<script", body.lower())
+        self.assertNotIn(
+            "<script",
+            body.lower().replace('<script src="/md_toc.js" defer>', ""),
+        )
         self.assertNotIn("<b>", body)
 
     def test_markdown_without_enough_headings_has_no_table_of_contents(self):
         body = self._render_markdown_page("# Only heading\n\nText")
 
         self.assertNotIn("md-toc", body)
+        self.assertNotIn("<script", body.lower())
+
+    def test_markdown_csp_allows_only_same_origin_scripts(self):
+        item = ContentItem(id="markdown", type="markdown", content_text="# A\n\n# B\n")
+        session = FakeSession()
+        session.items[item.id] = item
+        response = asyncio.run(
+            main_public.get_item(request_for("/markdown"), item.id, session)
+        )
+        csp = response.headers["content-security-policy"]
+
+        self.assertIn("script-src 'self';", csp)
+        self.assertNotIn("unsafe-inline", csp)
+        self.assertNotIn("unsafe-eval", csp)
 
     @staticmethod
     def _request_messages(path, chunks, headers):
