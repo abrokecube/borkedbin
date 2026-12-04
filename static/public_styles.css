@@ -20,6 +20,16 @@
     flex: 0 0 auto;
 }
 
+/* The page's top padding and scroll-padding assume a one-line bar, so on
+   pages that need that, shrink the title instead of wrapping the bar. */
+.top-bar.single-line {
+    flex-wrap: nowrap;
+}
+
+.top-bar.single-line .item-title-wrap {
+    flex-basis: 0;
+}
+
 .page-section {
     padding: 1rem 0;
     border-bottom: 1px solid var(--line);
