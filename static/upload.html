@@ -19,16 +19,22 @@
                 <a href="/" class="button">BorkedBin</a>
             </div>
             <div class="right">
+                <span class="info" id="loginStatus" hidden></span>
+                <button type="button" class="button" id="logoutBtn" hidden>[logout]</button>
                 <span class="info">upload</span>
             </div>
         </div>
     </div>
     <main class="page-shell">
         <section class="page-section">
-            <div class="form-group">
+            <form class="form-group" id="loginForm" hidden>
                 <label for="apiKey">API key</label>
-                <input type="password" id="apiKey" placeholder="Enter your API key to create content">
-            </div>
+                <div class="login-row">
+                    <input type="password" id="apiKey" autocomplete="current-password"
+                        placeholder="Enter your API key to create content">
+                    <button type="submit" class="btn" id="loginBtn">[log in]</button>
+                </div>
+            </form>
             <div class="form-group">
                 <label for="contentTitle">Title <span class="muted">(optional)</span></label>
                 <input type="text" id="contentTitle" maxlength="80" placeholder="Give your content a title">
@@ -104,6 +110,78 @@
         let MAX_TEXT_SIZE = 0;
         let MAX_FILE_SIZE_MB = 0;
         let MAX_TEXT_SIZE_MB = 0;
+        // Set once /api/me confirms the browser holds a valid login cookie.
+        let loggedInKey = null;
+
+        function showLoggedIn(me) {
+            loggedInKey = me;
+            const status = document.getElementById('loginStatus');
+            status.textContent = `logged in as ${me.name}`;
+            status.hidden = false;
+            document.getElementById('logoutBtn').hidden = false;
+            document.getElementById('loginForm').hidden = true;
+            document.getElementById('apiKey').value = '';
+        }
+
+        function showLoggedOut() {
+            loggedInKey = null;
+            document.getElementById('loginStatus').hidden = true;
+            document.getElementById('logoutBtn').hidden = true;
+            document.getElementById('loginForm').hidden = false;
+        }
+
+        async function refreshLogin() {
+            try {
+                const res = await fetch('/api/me');
+                if (res.ok) {
+                    showLoggedIn(await res.json());
+                    return;
+                }
+            } catch (e) {
+                console.error("Failed to check login state", e);
+            }
+            showLoggedOut();
+        }
+
+        document.getElementById('loginForm').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const key = document.getElementById('apiKey').value.trim();
+            if (!key) {
+                showResult('Please enter an API Key', false);
+                return;
+            }
+            const btn = document.getElementById('loginBtn');
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ key })
+                });
+                if (res.ok) {
+                    showLoggedIn(await res.json());
+                    document.getElementById('result').style.display = 'none';
+                } else {
+                    const data = await res.json().catch(() => ({}));
+                    showResult(data.detail || 'Invalid or inactive API Key', false);
+                }
+            } catch (e) {
+                showResult(`Error: ${e.message}`, false);
+            } finally {
+                btn.disabled = false;
+            }
+        });
+
+        document.getElementById('logoutBtn').addEventListener('click', async () => {
+            try {
+                await fetch('/api/logout', { method: 'POST' });
+            } catch (e) {
+                console.error("Failed to log out", e);
+            }
+            showLoggedOut();
+        });
+
+        refreshLogin();
 
         // Fetch upload limits for client-side feedback
         document.addEventListener('DOMContentLoaded', async () => {
@@ -137,10 +215,13 @@
         async function submitForm(event, endpoint) {
             event.preventDefault();
             const form = event.target;
-            const apiKey = document.getElementById('apiKey').value;
+            // Logged-in browsers authenticate with the cookie; otherwise fall
+            // back to a key typed into the field without logging in.
+            const apiKey = loggedInKey ? null : document.getElementById('apiKey').value.trim();
+            const authHeaders = apiKey ? { 'X-API-Key': apiKey } : {};
 
-            if (!apiKey) {
-                showResult('Please enter an API Key', false);
+            if (!loggedInKey && !apiKey) {
+                showResult('Please log in or enter an API Key', false);
                 return;
             }
             document.getElementById('result').style.display = 'none';
@@ -184,7 +265,7 @@
                 // Client-side permission validation
                 try {
                     const permResponse = await fetch('/api/key_permissions', {
-                        headers: { 'X-API-Key': apiKey }
+                        headers: authHeaders
                     });
                     if (!permResponse.ok) {
                         showResult('Invalid or inactive API Key', false);
@@ -236,9 +317,7 @@
 
             try {
                 let body;
-                const headers = {
-                    'X-API-Key': apiKey
-                };
+                const headers = { ...authHeaders };
 
                 if (isFileUpload) {
                     if (expiresIn) {
@@ -286,6 +365,10 @@
                     form.reset();
                 } else {
                     showResult(`Error: ${data.detail || 'Upload failed'}`, false);
+                    if (response.status === 401 && loggedInKey) {
+                        // The key was deactivated or the cookie expired.
+                        showLoggedOut();
+                    }
                 }
             } catch (error) {
                 showResult(`Error: ${error.message}`, false);

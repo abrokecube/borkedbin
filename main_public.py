@@ -38,7 +38,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from database import ContentItem, ApiKey, init_db, get_session
-from dependencies import verify_api_key, check_upload_permission
+from dependencies import (
+    AUTH_COOKIE_NAME,
+    check_upload_permission,
+    lookup_api_key,
+    verify_api_key,
+    verify_upload_key,
+)
+import ratelimit
 from utils import StaticAssets, generate_unique_short_id, is_valid_url
 from config import settings
 
@@ -72,6 +79,10 @@ class UrlRequest(BaseModel):
 class FileRequest(BaseModel):
     title: Optional[str] = Field(None, max_length=80)
     expires_in: Optional[int] = None
+
+
+class LoginRequest(BaseModel):
+    key: str = Field(..., max_length=256)
 
 
 class ContentCreatedResponse(BaseModel):
@@ -363,6 +374,7 @@ MAX_BLOB_SIZE = settings.max_blob_size_kb * 1024  # from KB to Bytes
 MAX_FILE_SIZE = settings.max_file_size_mb * 1024 * 1024
 MAX_TEXT_SIZE = settings.max_text_size_mb * 1024 * 1024
 NO_CACHE_HEADERS = {"Cache-Control": "no-cache, no-store, must-revalidate"}
+AUTH_COOKIE_MAX_AGE = 400 * 24 * 60 * 60  # the longest lifetime browsers honour
 MULTIPART_OVERHEAD = 1024 * 1024
 JSON_BODY_OVERHEAD = 64 * 1024
 UPLOAD_CHUNK_SIZE = 64 * 1024
@@ -420,21 +432,76 @@ async def get_config():
     )
 
 
+def _allowed_types_list(api_key: ApiKey) -> list[str]:
+    if api_key.allowed_types == "*":
+        return ["*"]
+    return [t.strip() for t in api_key.allowed_types.split(",")]
+
+
+def _set_auth_cookie(response: Response, key: str) -> None:
+    response.set_cookie(
+        AUTH_COOKIE_NAME,
+        key,
+        max_age=AUTH_COOKIE_MAX_AGE,
+        path="/",
+        httponly=True,
+        samesite="strict",
+        secure=settings.public_base_url.lower().startswith("https://"),
+    )
+
+
 @app.get("/api/key_permissions")
 async def get_key_permissions(api_key: ApiKey = Depends(verify_api_key)):
-    if api_key.allowed_types == "*":
-        return JSONResponse({"allowed_types": ["*"]}, headers=NO_CACHE_HEADERS)
     return JSONResponse(
-        {"allowed_types": [t.strip() for t in api_key.allowed_types.split(",")]},
+        {"allowed_types": _allowed_types_list(api_key)}, headers=NO_CACHE_HEADERS
+    )
+
+
+@app.post("/api/login")
+async def login(
+    request: Request, body: LoginRequest, session: Session = Depends(get_session)
+):
+    ip = ratelimit.ensure_auth_allowed(request)
+    api_key = lookup_api_key(session, body.key.strip())
+    if not api_key:
+        ratelimit.auth_failures.record(ip)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or inactive API Key",
+        )
+    response = JSONResponse(
+        {"name": api_key.name, "allowed_types": _allowed_types_list(api_key)},
         headers=NO_CACHE_HEADERS,
     )
+    _set_auth_cookie(response, api_key.key)
+    return response
+
+
+@app.post("/api/logout")
+async def logout():
+    response = Response(status_code=status.HTTP_204_NO_CONTENT, headers=NO_CACHE_HEADERS)
+    response.delete_cookie(AUTH_COOKIE_NAME, path="/", httponly=True, samesite="strict")
+    return response
+
+
+@app.get("/api/me")
+async def get_me(request: Request, api_key: ApiKey = Depends(verify_api_key)):
+    response = JSONResponse(
+        {"name": api_key.name, "allowed_types": _allowed_types_list(api_key)},
+        headers=NO_CACHE_HEADERS,
+    )
+    if request.cookies.get(AUTH_COOKIE_NAME) == api_key.key:
+        # Browsers cap cookie lifetimes at ~400 days; refreshing on each visit
+        # keeps an active login from ever expiring.
+        _set_auth_cookie(response, api_key.key)
+    return response
 
 
 @app.post("/api/add/text", response_model=ContentCreatedResponse)
 async def add_text(
     request: TextRequest,
     session: Session = Depends(get_session),
-    api_key: ApiKey = Depends(verify_api_key),
+    api_key: ApiKey = Depends(verify_upload_key),
 ):
     check_upload_permission(api_key, "text")
     content = request.content
@@ -467,7 +534,7 @@ async def add_text(
 async def add_markdown(
     request: MarkdownRequest,
     session: Session = Depends(get_session),
-    api_key: ApiKey = Depends(verify_api_key),
+    api_key: ApiKey = Depends(verify_upload_key),
 ):
     check_upload_permission(api_key, "markdown")
     content = request.content
@@ -498,7 +565,7 @@ async def add_markdown(
 async def add_url(
     request: UrlRequest,
     session: Session = Depends(get_session),
-    api_key: ApiKey = Depends(verify_api_key),
+    api_key: ApiKey = Depends(verify_upload_key),
 ):
     check_upload_permission(api_key, "url")
     url = request.url
@@ -537,7 +604,7 @@ async def add_file(
     title: Optional[str] = Form(None, max_length=80),
     expires_in: Optional[int] = Form(None),
     session: Session = Depends(get_session),
-    api_key: ApiKey = Depends(verify_api_key),
+    api_key: ApiKey = Depends(verify_upload_key),
 ):
     item_id = new_content_id(session)
     storage_path: Optional[Path] = None
@@ -682,7 +749,10 @@ async def upload():
 
 @app.get("/{item_id}", response_class=HTMLResponse, include_in_schema=False)
 async def get_item(
-    request: Request, item_id: str, session: Session = Depends(get_session)
+    request: Request,
+    item_id: str,
+    session: Session = Depends(get_session),
+    _: None = Depends(ratelimit.limit_reads),
 ):
     item = session.get(ContentItem, item_id)
     if not item:
@@ -782,7 +852,11 @@ async def get_item(
 
 
 @app.get("/raw/{item_id}")
-async def get_raw_item(item_id: str, session: Session = Depends(get_session)):
+async def get_raw_item(
+    item_id: str,
+    session: Session = Depends(get_session),
+    _: None = Depends(ratelimit.limit_reads),
+):
     item = session.get(ContentItem, item_id)
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")

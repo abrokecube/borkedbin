@@ -57,6 +57,21 @@
     margin-bottom: 1rem;
 }
 
+[hidden] {
+    display: none !important;
+}
+
+.login-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.login-row input {
+    flex: 1;
+    min-width: 0;
+}
+
 .form-group:last-child {
     margin-bottom: 0;
 }

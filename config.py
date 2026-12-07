@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     minimum_cache_ttl_seconds: int = Field(default=7200, description="Minimum time to expiry before caching is allowed (seconds). E.g. Cloudflare free tier min TTL is 2 hours (7200s).")
     maximum_cache_ttl_seconds: int = Field(default=86400, description="Maximum cache duration allowed (seconds). Default 24 hours.")
 
+    # Rate limits (in-memory, per process). 0 disables a limit.
+    rate_limit_auth_failures: int = Field(default=10, description="Failed API key attempts allowed per client IP per window before that IP is blocked")
+    rate_limit_auth_failures_window_seconds: int = Field(default=600, description="Window for counting failed API key attempts (seconds)")
+    rate_limit_uploads_per_minute: int = Field(default=30, description="Uploads allowed per API key per minute")
+    rate_limit_reads_per_minute: int = Field(default=300, description="Content views (/{id} and /raw/{id}) allowed per client IP per minute")
+    client_ip_header: str = Field(default="", description="Header holding the real client IP when behind a proxy (e.g. CF-Connecting-IP). Leave empty unless the server is only reachable through that proxy, or clients can spoof it.")
+
     # ID generation
     id_length: int = Field(default=8, description="Length of generated IDs")
 

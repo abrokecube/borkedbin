@@ -1,15 +1,21 @@
 import asyncio
 import base64
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine
 from starlette.requests import Request
 
+import database
+import dependencies
 import main_public
+import ratelimit
 from database import ApiKey, ContentItem
 from utils import StaticAssets
 
@@ -383,6 +389,263 @@ class RenderingSecurityTests(unittest.TestCase):
                 if message["type"] == "http.response.start"
             ]
             self.assertEqual(response_starts, [413])
+
+
+class AppHarness(unittest.TestCase):
+    """Drives the real ASGI app against an in-memory database."""
+
+    def setUp(self):
+        self.engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        SQLModel.metadata.create_all(self.engine)
+        with Session(self.engine) as session:
+            session.add(ApiKey(key="goodkey", name="Tester", allowed_types="text"))
+            session.add(ApiKey(key="oldkey", name="Old", is_active=False))
+            session.commit()
+
+        def override_session():
+            with Session(self.engine) as session:
+                yield session
+
+        overrides = main_public.app.dependency_overrides
+        overrides[database.get_session] = override_session
+        overrides[dependencies.get_session] = override_session
+        self.addCleanup(overrides.clear)
+        ratelimit.reset_all()
+        self.addCleanup(ratelimit.reset_all)
+
+    def request(self, method, path, *, body=None, headers=None):
+        """Send one request to the app; returns (status, headers, json-or-None)."""
+        raw_headers = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+        payload = b""
+        if body is not None:
+            payload = json.dumps(body).encode()
+            raw_headers.append((b"content-type", b"application/json"))
+            raw_headers.append((b"content-length", str(len(payload)).encode()))
+
+        async def exercise():
+            sent = []
+            delivered = False
+
+            async def receive():
+                nonlocal delivered
+                if not delivered:
+                    delivered = True
+                    return {"type": "http.request", "body": payload, "more_body": False}
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                sent.append(message)
+
+            await main_public.app(
+                {
+                    "type": "http",
+                    "asgi": {"version": "3.0"},
+                    "http_version": "1.1",
+                    "method": method,
+                    "scheme": "http",
+                    "path": path,
+                    "raw_path": path.encode("ascii"),
+                    "query_string": b"",
+                    "root_path": "",
+                    "headers": raw_headers,
+                    "client": ("test", 1234),
+                    "server": ("testserver", 80),
+                },
+                receive,
+                send,
+            )
+            return sent
+
+        sent = asyncio.run(exercise())
+        start = next(m for m in sent if m["type"] == "http.response.start")
+        response_body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+        response_headers = [(k.decode().lower(), v.decode()) for k, v in start["headers"]]
+        try:
+            data = json.loads(response_body) if response_body else None
+        except ValueError:
+            data = response_body.decode("utf-8", "replace")
+        return start["status"], response_headers, data
+
+    @staticmethod
+    def set_cookies(headers):
+        return [v for k, v in headers if k == "set-cookie"]
+
+
+class LoginCookieTests(AppHarness):
+
+    def test_login_sets_hardened_long_lived_cookie(self):
+        status, headers, data = self.request("POST", "/api/login", body={"key": "goodkey"})
+
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"name": "Tester", "allowed_types": ["text"]})
+        [cookie] = self.set_cookies(headers)
+        self.assertTrue(cookie.startswith("bb_key=goodkey;"))
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=strict", cookie)
+        self.assertIn(f"Max-Age={400 * 24 * 60 * 60}", cookie)
+
+    def test_login_rejects_unknown_and_inactive_keys_without_cookie(self):
+        for key in ("nope", "oldkey"):
+            with self.subTest(key=key):
+                status, headers, _ = self.request("POST", "/api/login", body={"key": key})
+                self.assertEqual(status, 401)
+                self.assertEqual(self.set_cookies(headers), [])
+
+    def test_cookie_authenticates_uploads_and_permissions(self):
+        cookie = {"cookie": "bb_key=goodkey"}
+
+        status, _, data = self.request(
+            "POST", "/api/add/text", body={"content": "hi"}, headers=cookie
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("id", data)
+
+        status, _, _ = self.request(
+            "POST", "/api/add/url", body={"url": "https://example.com"}, headers=cookie
+        )
+        self.assertEqual(status, 403)
+
+    def test_me_reports_key_and_refreshes_cookie(self):
+        status, headers, data = self.request("GET", "/api/me", headers={"cookie": "bb_key=goodkey"})
+
+        self.assertEqual(status, 200)
+        self.assertEqual(data["name"], "Tester")
+        self.assertEqual(len(self.set_cookies(headers)), 1)
+
+        status, headers, _ = self.request("GET", "/api/me", headers={"x-api-key": "goodkey"})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.set_cookies(headers), [])
+
+    def test_deactivated_key_cookie_is_rejected(self):
+        status, _, _ = self.request("GET", "/api/me", headers={"cookie": "bb_key=oldkey"})
+        self.assertEqual(status, 401)
+
+    def test_logout_clears_cookie(self):
+        status, headers, _ = self.request("POST", "/api/logout")
+
+        self.assertEqual(status, 204)
+        [cookie] = self.set_cookies(headers)
+        self.assertTrue(cookie.startswith('bb_key="";') or cookie.startswith("bb_key=;"))
+        self.assertIn("Max-Age=0", cookie)
+
+    def test_cross_site_requests_cannot_use_cookie(self):
+        status, _, _ = self.request(
+            "POST",
+            "/api/add/text",
+            body={"content": "hi"},
+            headers={"cookie": "bb_key=goodkey", "sec-fetch-site": "cross-site"},
+        )
+        self.assertEqual(status, 403)
+
+        status, _, _ = self.request(
+            "POST",
+            "/api/add/text",
+            body={"content": "hi"},
+            headers={"cookie": "bb_key=goodkey", "sec-fetch-site": "same-origin"},
+        )
+        self.assertEqual(status, 200)
+
+    def test_header_takes_priority_over_cookie(self):
+        status, _, _ = self.request(
+            "GET", "/api/me", headers={"cookie": "bb_key=goodkey", "x-api-key": "nope"}
+        )
+        self.assertEqual(status, 401)
+
+        # An explicit header is not a browser-attached credential, so the
+        # cross-site guard does not apply to it.
+        status, _, _ = self.request(
+            "GET",
+            "/api/me",
+            headers={"x-api-key": "goodkey", "sec-fetch-site": "cross-site"},
+        )
+        self.assertEqual(status, 200)
+
+
+class RateLimitTests(AppHarness):
+    def test_sliding_window_expires_old_events(self):
+        now = [0.0]
+        limiter = ratelimit.SlidingWindowLimiter(lambda: 2, lambda: 10, clock=lambda: now[0])
+
+        self.assertIsNone(limiter.hit("a"))
+        now[0] = 4
+        self.assertIsNone(limiter.hit("a"))
+        self.assertEqual(limiter.hit("a"), 6)
+        self.assertIsNone(limiter.hit("b"))
+        now[0] = 10
+        self.assertIsNone(limiter.hit("a"))
+
+    def test_zero_limit_disables_limiter(self):
+        limiter = ratelimit.SlidingWindowLimiter(lambda: 0, lambda: 10)
+        for _ in range(100):
+            self.assertIsNone(limiter.hit("a"))
+
+    def test_failed_keys_block_ip_even_for_correct_key(self):
+        with patch.object(main_public.settings, "rate_limit_auth_failures", 3):
+            for _ in range(2):
+                status, _, _ = self.request("POST", "/api/login", body={"key": "nope"})
+                self.assertEqual(status, 401)
+            status, _, _ = self.request("GET", "/api/me", headers={"x-api-key": "nope"})
+            self.assertEqual(status, 401)
+
+            status, headers, data = self.request("POST", "/api/login", body={"key": "goodkey"})
+            self.assertEqual(status, 429)
+            self.assertIn("retry-after", dict(headers))
+            self.assertEqual(self.set_cookies(headers), [])
+
+            status, _, _ = self.request(
+                "POST", "/api/add/text", body={"content": "hi"}, headers={"x-api-key": "goodkey"}
+            )
+            self.assertEqual(status, 429)
+
+    def test_successful_auth_does_not_count_as_failure(self):
+        with patch.object(main_public.settings, "rate_limit_auth_failures", 2):
+            for _ in range(5):
+                status, _, _ = self.request("GET", "/api/me", headers={"x-api-key": "goodkey"})
+                self.assertEqual(status, 200)
+
+    def test_client_ip_header_separates_clients(self):
+        with patch.object(main_public.settings, "rate_limit_auth_failures", 1), patch.object(
+            main_public.settings, "client_ip_header", "CF-Connecting-IP"
+        ):
+            status, _, _ = self.request(
+                "POST", "/api/login", body={"key": "nope"}, headers={"cf-connecting-ip": "1.1.1.1"}
+            )
+            self.assertEqual(status, 401)
+            status, _, _ = self.request(
+                "POST", "/api/login", body={"key": "goodkey"}, headers={"cf-connecting-ip": "1.1.1.1"}
+            )
+            self.assertEqual(status, 429)
+            status, _, _ = self.request(
+                "POST", "/api/login", body={"key": "goodkey"}, headers={"cf-connecting-ip": "2.2.2.2"}
+            )
+            self.assertEqual(status, 200)
+
+    def test_uploads_are_limited_per_key(self):
+        with patch.object(main_public.settings, "rate_limit_uploads_per_minute", 2):
+            for _ in range(2):
+                status, _, _ = self.request(
+                    "POST", "/api/add/text", body={"content": "hi"}, headers={"x-api-key": "goodkey"}
+                )
+                self.assertEqual(status, 200)
+            status, headers, data = self.request(
+                "POST", "/api/add/text", body={"content": "hi"}, headers={"x-api-key": "goodkey"}
+            )
+            self.assertEqual(status, 429)
+            self.assertIn("Upload rate limit", data["detail"])
+            self.assertIn("retry-after", dict(headers))
+
+    def test_reads_are_limited_per_ip(self):
+        with patch.object(main_public.settings, "rate_limit_reads_per_minute", 2):
+            for path in ("/missing", "/raw/missing"):
+                status, _, _ = self.request("GET", path)
+                self.assertEqual(status, 404)
+            status, headers, _ = self.request("GET", "/missing")
+            self.assertEqual(status, 429)
+            self.assertIn("retry-after", dict(headers))
 
 
 if __name__ == "__main__":

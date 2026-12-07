@@ -15,4 +15,12 @@ prune_interval_seconds: 60
 minimum_cache_ttl_seconds: 7200
 maximum_cache_ttl_seconds: 86400
 
+rate_limit_auth_failures: 10
+rate_limit_auth_failures_window_seconds: 600
+rate_limit_uploads_per_minute: 30
+rate_limit_reads_per_minute: 300
+# Real client IP header when behind a proxy, e.g. "CF-Connecting-IP".
+# Only set this if the server can't be reached except through that proxy.
+client_ip_header: ""
+
 id_length: 8
