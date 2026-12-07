@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import tempfile
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import quote, urlsplit
 
 from fastapi import (
@@ -46,10 +46,15 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 
+TextWrapMode = Literal["off", "full", "comfortable"]
+
+
 class TextRequest(BaseModel):
     content: str
     title: Optional[str] = Field(None, max_length=80)
     expires_in: Optional[int] = None
+    # Default wrap mode for viewers; overrides their saved preference.
+    wrap: Optional[TextWrapMode] = None
 
 
 class MarkdownRequest(BaseModel):
@@ -451,6 +456,8 @@ async def add_text(
         content_text=content,
         expires_at=expires_at,
     )
+    if request.wrap:
+        item.metadata_dict = {"wrap": request.wrap}
     session.add(item)
     session.commit()
     return {"id": item_id, "url": get_full_url(item_id)}
@@ -702,6 +709,7 @@ async def get_item(
                     "content": item.content_text,
                     "item": item,
                     "content_size": content_size,
+                    "default_wrap": item.metadata_dict.get("wrap"),
                 },
                 headers=cache_headers,
             )

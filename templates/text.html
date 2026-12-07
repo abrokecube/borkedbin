@@ -186,9 +186,10 @@
             }
 
             const COMFORTABLE_MAX_WIDTH = 875;
-            function setWrapMode(wrapMode) {
+            function setWrapMode(wrapMode, persist = true) {
                 if (wrapMode == WrapMode.COMFORTABLE && window.screen.width < COMFORTABLE_MAX_WIDTH) {
-                    cycleWrapMode();
+                    const nextIndex = (WrapOrder.indexOf(wrapMode) + 1) % WrapOrder.length;
+                    setWrapMode(WrapOrder[nextIndex], persist);
                     return;
                 }
                 if (window.screen.width < COMFORTABLE_MAX_WIDTH) {
@@ -202,16 +203,25 @@
                 WrapOrder.forEach(mode => container.classList.remove('wrap-' + mode));
                 container.classList.add('wrap-' + wrapMode);
                 button.innerText = WrapButtonText[wrapMode];
-                try { localStorage.setItem('wordWrap', wrapMode); } catch (e) { }
+                if (persist) {
+                    try { localStorage.setItem('wordWrap', wrapMode); } catch (e) { }
+                }
             }
 
-            try {
-                const storedWrap = localStorage.getItem('wordWrap');
-                let mode = storedWrap ? storedWrap : WrapMode.OFF;
-                if (!WrapOrder.includes(mode)) mode = WrapMode.OFF;
-                setWrapMode(mode);
-            } catch (e) {
-                setWrapMode(WrapMode.OFF);
+            // A wrap mode chosen at upload time overrides the viewer's saved
+            // preference, without overwriting that preference for other pastes.
+            const pasteWrap = {{ default_wrap|tojson }};
+            if (pasteWrap && WrapOrder.includes(pasteWrap)) {
+                setWrapMode(pasteWrap, false);
+            } else {
+                try {
+                    const storedWrap = localStorage.getItem('wordWrap');
+                    let mode = storedWrap ? storedWrap : WrapMode.OFF;
+                    if (!WrapOrder.includes(mode)) mode = WrapMode.OFF;
+                    setWrapMode(mode);
+                } catch (e) {
+                    setWrapMode(WrapMode.OFF);
+                }
             }
 
             button.addEventListener('click', function () {
@@ -220,7 +230,7 @@
             });
 
             window.addEventListener('resize', () => {
-                setWrapMode(currentWrapMode);
+                setWrapMode(currentWrapMode, false);
                 checkWidth();
             });
 
